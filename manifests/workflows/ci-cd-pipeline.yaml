@@ -1,0 +1,182 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+
+metadata:
+  name: ci-pipeline
+  namespace: argo
+
+spec:
+  serviceAccountName: argo-workflow-sa
+  entrypoint: ci-pipeline
+
+  volumes:
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: workspace-pvc
+
+    - name: docker-config
+      secret:
+        secretName: dockerhub-secret
+        items:
+          - key: .dockerconfigjson
+            path: config.json
+
+  templates:
+    ###########################################################
+    # Main DAG
+    ###########################################################
+
+    - name: ci-pipeline
+      dag:
+        tasks:
+
+          - name: clone
+            template: clone
+
+          - name: install
+            dependencies: [clone]
+            template: install
+
+          - name: test
+            dependencies: [install]
+            template: test
+
+          - name: build
+            dependencies: [test]
+            template: build
+
+          - name: kaniko
+            dependencies: [build]
+            template: kaniko
+
+          - name: deploy
+            dependencies: [kaniko]
+            template: deploy
+
+    ###########################################################
+    # Clone Repository
+    ###########################################################
+
+    - name: clone
+      container:
+        image: alpine/git:latest
+        command: [sh, -c]
+        args:
+          - |
+            echo "Cleaning workspace..."
+            find /workspace -mindepth 1 -delete
+
+            echo "Cloning repository..."
+            git clone https://github.com/Zaid2044/turbine.git /workspace
+
+            echo "Repository cloned successfully."
+
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+
+    ###########################################################
+    # Install Dependencies
+    ###########################################################
+
+    - name: install
+      container:
+        image: node:22-alpine
+        workingDir: /workspace
+        command: [sh, -c]
+        args:
+          - |
+            echo "Installing dependencies..."
+            npm ci
+
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+
+    ###########################################################
+    # Run Tests
+    ###########################################################
+
+    - name: test
+      container:
+        image: node:22-alpine
+        workingDir: /workspace
+        command: [sh, -c]
+        args:
+          - |
+            echo "Running tests..."
+            npm test
+
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+
+    ###########################################################
+    # Build Application
+    ###########################################################
+
+    - name: build
+      container:
+        image: node:22-alpine
+        workingDir: /workspace
+        command: [sh, -c]
+        args:
+          - |
+            echo "Building application..."
+            npm run build
+
+            echo ""
+            echo "Build completed."
+
+            ls -la dist
+
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+
+    ###########################################################
+    # Build & Push Docker Image
+    ###########################################################
+
+    - name: kaniko
+      container:
+        image: gcr.io/kaniko-project/executor:latest
+
+        args:
+          - --context=/workspace
+          - --dockerfile=/workspace/Dockerfile
+          - --destination=zaid2044/turbine:latest
+          - --cache=true
+          - --snapshot-mode=redo
+          - --verbosity=info
+
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+
+          - name: docker-config
+            mountPath: /kaniko/.docker
+
+    ###########################################################
+    # Deploy to Kubernetes
+    ###########################################################
+
+    - name: deploy
+      container:
+        image: bitnami/kubectl:latest
+
+        command:
+          - sh
+          - -c
+
+        args:
+          - |
+            echo "Restarting deployment..."
+
+            kubectl rollout restart deployment/turbine -n argo
+
+            echo "Waiting for rollout to complete..."
+
+            kubectl rollout status deployment/turbine -n argo
+
+            echo "Deployment updated successfully."

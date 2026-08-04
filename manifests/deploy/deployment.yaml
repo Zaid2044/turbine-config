@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: turbine
+  namespace: argo
+
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: turbine
+
+  template:
+    metadata:
+      labels:
+        app: turbine
+
+    spec:
+      containers:
+        - name: turbine
+          image: zaid2044/turbine:latest
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 80

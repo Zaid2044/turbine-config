@@ -1,0 +1,8 @@
+server:
+  extraArgs:
+    - --auth-mode=server
+
+controller:
+  workflowDefaults:
+    spec:
+      serviceAccountName: argo-workflow-sa

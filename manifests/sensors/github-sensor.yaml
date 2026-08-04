@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Sensor
+metadata:
+  name: github-sensor
+  namespace: argo-events
+
+spec:
+  template:
+    serviceAccountName: operate-workflow-sa
+
+  dependencies:
+    - name: github-push
+      eventSourceName: github
+      eventName: turbine
+
+  triggers:
+    - template:
+        name: ci-pipeline-trigger
+
+        k8s:
+          operation: create
+
+          source:
+            resource:
+              apiVersion: argoproj.io/v1alpha1
+              kind: Workflow
+              metadata:
+                generateName: ci-pipeline-
+                namespace: argo
+
+              spec:
+                workflowTemplateRef:
+                  name: ci-pipeline
